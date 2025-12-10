@@ -4,6 +4,7 @@ import yt_dlp
 import os
 import asyncio
 
+# ---------------- YOUR TELEGRAM KEYS ----------------
 API_ID = 26514816
 API_HASH = "a853e553875a7903bdc49016085825ca"
 BOT_TOKEN = "8583785725:AAFqDR4axnK2uoLNb8pIexQcRsu0aoX0mhE"
@@ -16,7 +17,8 @@ user_formats = {}
 MAX_CONCURRENT_DOWNLOADS = 3
 download_semaphore = asyncio.Semaphore(MAX_CONCURRENT_DOWNLOADS)
 
-# ------------------------- Progress Hook -------------------------
+
+# ---------------- PROGRESS HOOK ----------------
 async def progress_hook(d, message):
     if d['status'] == 'downloading':
         try:
@@ -26,13 +28,12 @@ async def progress_hook(d, message):
             speed = d.get('_speed_str', "0 KB/s")
             eta = d.get('_eta_str', "N/A")
 
-            downloaded_mb = downloaded / (1024*1024)
-            total_mb = total / (1024*1024) if total else 0
+            downloaded_mb = downloaded / (1024 * 1024)
+            total_mb = total / (1024 * 1024) if total else 0
             size_text = f"{downloaded_mb:.2f} MB"
             if total_mb:
                 size_text += f" / {total_mb:.2f} MB"
 
-            # Progress bar
             bar_length = 15
             filled_length = int(bar_length * percent // 100)
             bar = "█" * filled_length + "—" * (bar_length - filled_length)
@@ -49,7 +50,8 @@ async def progress_hook(d, message):
         except:
             pass
 
-# ------------------------- Download Function -------------------------
+
+# ---------------- DOWNLOAD FUNCTION ----------------
 async def download(url, quality_format, status_msg):
     async with download_semaphore:
         ydl_opts = {
@@ -62,30 +64,50 @@ async def download(url, quality_format, status_msg):
             file_path = ydl.prepare_filename(info)
             return file_path, info.get("title", "Video")
 
-# ------------------------- START -------------------------
+
+# ---------------- START COMMAND ----------------
 @app.on_message(filters.command("start"))
 async def start(_, msg):
-    await msg.reply("👋 **Welcome!**\nSend any YouTube / FB / Instagram link to download videos.")
+    await msg.reply("👋 **Welcome!**\nSend any YouTube / Facebook / Instagram link to download.")
 
-# ------------------------- URL Handler -------------------------
+
+# ---------------- URL HANDLER ----------------
 @app.on_message(filters.text)
 async def get_link(_, msg):
-    url = msg.text.strip()
-    if not any(x in url for x in ["youtu", "facebook", "instagram", "fb.watch"]):
+    if not msg.text:
+        return await msg.reply("❌ Invalid message.")
+
+    # Render-safe cleaning
+    url = msg.text.strip().lower().replace(" ", "").replace("\n", "")
+
+    SUPPORTED = [
+        "youtu.be", "youtube.com",
+        "instagram.com", "instagr.am", "ig.me",
+        "facebook.com", "m.facebook.com", "fb.watch"
+    ]
+
+    if not any(s in url for s in SUPPORTED):
         return await msg.reply("❌ Unsupported URL")
 
     msg_reply = await msg.reply("🔍 Fetching available qualities...")
-    
+
     try:
         with yt_dlp.YoutubeDL({"quiet": True}) as ydl:
             info = ydl.extract_info(url, download=False)
     except Exception as e:
-        return await msg_reply.edit(f"❌ Failed to fetch video info.\nError: {e}")
+        return await msg_reply.edit(f"❌ Failed to fetch info.\nError: {e}")
 
     user_links[msg.from_user.id] = url
 
-    qualities = sorted(list(set([f["height"] for f in info["formats"] if f.get("height") and f.get("height")>144])))
+    # Get quality list
+    qualities = sorted(
+        list(
+            set([f["height"] for f in info["formats"] if f.get("height") and f.get("height") > 144])
+        )
+    )
+
     buttons = [[InlineKeyboardButton("🎵 Audio", callback_data="audio")]]
+
     for q in qualities:
         buttons.append([InlineKeyboardButton(f"{q}p", callback_data=str(q))])
 
@@ -95,17 +117,22 @@ async def get_link(_, msg):
     user_formats[msg.from_user.id] = qualities
     await msg_reply.edit("📌 **Available Qualities:**", reply_markup=InlineKeyboardMarkup(buttons))
 
-# ------------------------- Callback Handler -------------------------
+
+# ---------------- CALLBACK HANDLER ----------------
 @app.on_callback_query()
 async def callback(client: Client, call: CallbackQuery):
     quality = call.data
     user_id = call.from_user.id
     url = user_links.get(user_id)
-    if not url:
-        return await call.answer("⚠ URL expired! Please send the link again.", show_alert=True)
 
-    fmt = "bestaudio" if quality == "audio" else f"bestvideo[height={int(quality)}]+bestaudio/best[height={int(quality)}]"
-    
+    if not url:
+        return await call.answer("⚠ URL expired! Send again.", show_alert=True)
+
+    if quality == "audio":
+        fmt = "bestaudio"
+    else:
+        fmt = f"bestvideo[height={int(quality)}]+bestaudio/best[height={int(quality)}]"
+
     status_msg = await call.message.reply("⏳ **Starting download...**")
 
     try:
@@ -117,11 +144,13 @@ async def callback(client: Client, call: CallbackQuery):
         )
 
         await status_msg.delete()
+
         if os.path.exists(file_path):
             os.remove(file_path)
 
     except Exception as e:
         await status_msg.edit(f"❌ **Error:** `{e}`")
 
-# ------------------------- Run Bot -------------------------
+
+# ---------------- RUN BOT ----------------
 app.run()
